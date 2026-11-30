@@ -94,6 +94,9 @@ race:std::__copy_n_a
 # event_engine threads; gRPC's internal ref-counting provides the happens-before
 # that TSAN cannot model.
 race:made_transport_op
+# Same handoff for transport stream ops (transport.cc): created on one event_engine thread,
+# destroyed on another, ordered by gRPC's internal ref-counting.
+race:made_transport_stream_op
 
 # std::char_traits string ops (copy/compare/assign) racing between gRPC event_engine
 # threads on gRPC-internal string buffers. Stacks are only 3 frames deep — too shallow
