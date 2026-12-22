@@ -199,7 +199,7 @@ protected:
     }
 
     void TearDown() override {
-        app_3_->instance_->leave_group(group_id_);
+        if (app_3_) { app_3_->instance_->leave_group(group_id_); }
         app_2_->instance_->leave_group(group_id_);
         app_1_->instance_->leave_group(group_id_);
     }

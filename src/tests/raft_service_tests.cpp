@@ -13,6 +13,16 @@ static nuraft::ptr< nuraft::buffer > create_message(nlohmann::json const& j_obj)
     return buf;
 }
 
+static bool wait_for_raft_state(auto const& ready) {
+    using namespace std::chrono_literals;
+    auto const deadline = std::chrono::steady_clock::now() + 5s;
+    do {
+        if (ready()) { return true; }
+        std::this_thread::sleep_for(20ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+
 TEST(MessagingFactoryTest, InlineRpcErrorCompletesFuture) {
     using namespace std::chrono_literals;
 
@@ -53,14 +63,12 @@ TEST_F(MessagingFixture, ReportsPeerApplyWithoutWaiting) {
 
     auto const follower_id = to_string(app_3_->id_);
     auto const wait_for_follower = [&](auto const& predicate) {
-        auto const deadline = std::chrono::steady_clock::now() + 5s;
-        do {
+        return wait_for_raft_state([&] {
             for (auto const& peer : leader_ctx->get_raft_status()) {
                 if (peer.id_ == follower_id && predicate(peer)) { return true; }
             }
-            std::this_thread::sleep_for(20ms);
-        } while (std::chrono::steady_clock::now() < deadline);
-        return false;
+            return false;
+        });
     };
     ASSERT_TRUE(wait_for_follower([](peer_info const& peer) {
         return peer.last_log_idx_ > 0 && peer.last_sm_committed_idx_ == 0;
@@ -69,6 +77,8 @@ TEST_F(MessagingFixture, ReportsPeerApplyWithoutWaiting) {
     auto params = leader.get_current_params();
     params.report_peers_sm_commit_idx_ = true;
     leader.update_params(params);
+    ASSERT_TRUE(wait_for_follower([](peer_info const& peer) { return peer.last_sm_committed_idx_ > 0; }))
+        << "Leader must know the follower's applied index before pausing it";
 
     follower.pause_state_machine_execution(0);
     auto resume_apply = folly::makeGuard([&] { follower.resume_state_machine_execution(); });
@@ -103,10 +113,22 @@ TEST_F(MessagingFixture, BasicTests) {
         {"op_type", 2},
     });
 
-    auto sm1 = app_1_->state_mgr_map_[group_id_];
-    auto repl_ctx1 = sm1->get_repl_context();
-    //app_1 is leader
-    EXPECT_TRUE(repl_ctx1->is_raft_leader());
+    auto const sm1 = app_1_->lookup_test_state_manager(group_id_);
+    auto const sm2 = app_2_->lookup_test_state_manager(group_id_);
+    ASSERT_TRUE(sm1 && sm2);
+    auto* const repl_ctx1 = sm1->get_repl_context();
+    auto* const repl_ctx2 = sm2->get_repl_context();
+    ASSERT_TRUE(repl_ctx1 && repl_ctx2 && repl_ctx1->is_raft_leader());
+    auto const app_1_id = to_string(app_1_->id_);
+    auto const app_2_id = to_string(app_2_->id_);
+    auto const wait_for_leader = [&](test_state_mgr& sm) {
+        auto* const ctx = sm.get_repl_context();
+        return ctx && wait_for_raft_state([&] {
+            auto const leader_id = ctx->raft_leader_id();
+            return (leader_id == app_1_id && repl_ctx1->is_raft_leader()) ||
+                   (leader_id == app_2_id && repl_ctx2->is_raft_leader());
+        });
+    };
 
     // Basic resiliency test (append_entries)
     EXPECT_TRUE(app_1_->instance_->append_entries(group_id_, {buf}).get());
@@ -130,10 +152,10 @@ TEST_F(MessagingFixture, BasicTests) {
     app_3_->map_peers(lookup_map);
     app_3_->start(true);
     auto sm3 = std::make_shared< test_state_mgr >(nuraft_mesg::to_server_id(our_id), our_id, group_id_);
-    app_3_->instance_->join_group(group_id_, "test_type", sm3);
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+    ASSERT_TRUE(app_3_->instance_->join_group(group_id_, "test_type", sm3));
+    ASSERT_TRUE(wait_for_leader(*sm3)) << "Restarted follower did not discover the leader";
     EXPECT_FALSE(app_3_->instance_->become_leader(bogus_uuid).get());
-    EXPECT_TRUE(app_3_->instance_->become_leader(group_id_).get());
+    ASSERT_TRUE(app_3_->instance_->become_leader(group_id_).get());
     // now app_3 is the leader via explicity reqeust
     {
         auto repl_ctx3 = sm3->get_repl_context();
@@ -146,10 +168,9 @@ TEST_F(MessagingFixture, BasicTests) {
 
     // Simulate app_3 crash again
     app_3_.reset();
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-
-    //now app_1 will be the leader as it has highest priority
-    EXPECT_TRUE(repl_ctx1->is_raft_leader());
+    // Either survivor can win, depending on how much of the old leader's log it replicated.
+    ASSERT_TRUE(wait_for_raft_state([&] { return repl_ctx1->is_raft_leader() || repl_ctx2->is_raft_leader(); }))
+        << "Surviving peers did not elect a leader";
 
     //restart app_3
     app_3_ = std::make_shared< TestApplication >("sm3", ports[2]);
@@ -157,14 +178,11 @@ TEST_F(MessagingFixture, BasicTests) {
     app_3_->map_peers(lookup_map);
     app_3_->start(true);
     sm3 = std::make_shared< test_state_mgr >(nuraft_mesg::to_server_id(our_id), our_id, group_id_);
-    app_3_->instance_->join_group(
-        group_id_, "test_type", sm3);
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+    ASSERT_TRUE(app_3_->instance_->join_group(group_id_, "test_type", sm3));
+    ASSERT_TRUE(wait_for_leader(*sm3)) << "Restarted follower did not discover the new leader";
 
-    // leader shoud still on app_1
-    EXPECT_TRUE(repl_ctx1->is_raft_leader());
     // app_3 take over leadership
-    EXPECT_TRUE(app_3_->instance_->become_leader(group_id_).get());
+    ASSERT_TRUE(app_3_->instance_->become_leader(group_id_).get());
     std::this_thread::sleep_for(std::chrono::seconds(1));
     // now app_3 is the leader via explicity reqeust
     {

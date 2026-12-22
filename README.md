@@ -38,6 +38,9 @@ acknowledgement behavior. `get_raft_status()` always includes the local applied 
 remote `last_sm_committed_idx_` values are the latest samples from successful AppendEntries replies, including
 heartbeats. Treat remote `0` as unknown, for example when reporting is disabled or a peer has not been upgraded.
 
+`peer_info` changes layout in 4.0.7. Rebuild consumers against the new headers and matching library; do not use
+4.0.7 as a drop-in shared-library replacement for consumers built against 4.0.6.
+
 # Conan builds
 
 ## Notes
