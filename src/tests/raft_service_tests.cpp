@@ -8,6 +8,26 @@ static nuraft::ptr< nuraft::buffer > create_message(nlohmann::json const& j_obj)
     return buf;
 }
 
+TEST(MessagingFactoryTest, InlineRpcErrorCompletesFuture) {
+    using namespace std::chrono_literals;
+
+    auto const group_id = boost::uuids::random_generator()();
+    auto const transport = std::make_shared< custom_factory >(0, 0, group_id);
+    auto const factory = std::make_shared< mesg_factory >(transport, group_id, "test_type");
+    auto const unknown_peer = boost::uuids::random_generator()();
+    auto const dest = nuraft::srv_config(to_server_id(unknown_peer), to_string(unknown_peer));
+    auto const joining_peer = boost::uuids::random_generator()();
+
+    auto const expect_unreachable = [](NullAsyncResult future) {
+        auto const result = std::move(future).get(1s);
+        ASSERT_FALSE(result.hasValue());
+        EXPECT_EQ(result.error(), nuraft::cmd_result_code::SERVER_NOT_FOUND);
+    };
+    expect_unreachable(factory->add_server(to_server_id(joining_peer), joining_peer, dest));
+    expect_unreachable(factory->rem_server(to_server_id(joining_peer), dest));
+    expect_unreachable(factory->append_entry(create_message({{"op_type", 2}}), dest));
+}
+
 class MessagingFixture : public MessagingFixtureBase {
 protected:
     void SetUp() override {

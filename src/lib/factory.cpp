@@ -35,11 +35,8 @@ struct client_ctx {
 
     Payload payload() const { return _payload; }
     std::shared_ptr< grpc_factory > cli_factory() const { return _cli_factory; }
-    NullAsyncResult future() {
-        auto [p, sf] = folly::makePromiseContract< NullResult >();
-        _promise = std::move(p);
-        return sf;
-    }
+    // Take the future before sending: a client can complete the RPC inline.
+    NullAsyncResult future() { return _promise.getSemiFuture(); }
     void set(nuraft::cmd_result_code const code) {
         if (nuraft::OK == code)
             _promise.setValue(folly::Unit());
@@ -204,8 +201,9 @@ NullAsyncResult grpc_factory::add_server(uint32_t const srv_id, peer_id_t const&
         });
 
     auto msg = createMessage(srv_id, srv_addr);
+    auto result = ctx->future();
     client->send(msg, handler);
-    return ctx->future();
+    return result;
 }
 
 NullAsyncResult grpc_factory::rem_server(uint32_t const srv_id, nuraft::srv_config const& dest_cfg) {
@@ -219,8 +217,9 @@ NullAsyncResult grpc_factory::rem_server(uint32_t const srv_id, nuraft::srv_conf
         });
 
     auto msg = createMessage(static_cast< int32_t >(srv_id));
+    auto result = ctx->future();
     client->send(msg, handler);
-    return ctx->future();
+    return result;
 }
 
 NullAsyncResult grpc_factory::append_entry(std::shared_ptr< nuraft::buffer > buf, nuraft::srv_config const& dest_cfg) {
@@ -235,8 +234,9 @@ NullAsyncResult grpc_factory::append_entry(std::shared_ptr< nuraft::buffer > buf
         });
 
     auto msg = createMessage(buf);
+    auto result = ctx->future();
     client->send(msg, handler);
-    return ctx->future();
+    return result;
 }
 
 } // namespace nuraft_mesg

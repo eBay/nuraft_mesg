@@ -179,13 +179,14 @@ TEST_F(DataServiceFixture, BasicTest1) {
 }
 
 TEST_F(DataServiceFixture, BasicTest2) {
-    auto sm1 = app_1_->state_mgr_map_[group_id_];
-    auto repl_ctx = sm1->get_repl_context();
+    auto const sm1 = app_1_->lookup_test_state_manager(group_id_);
+    ASSERT_TRUE(sm1);
+    auto* const repl_ctx = sm1->get_repl_context();
 
-    EXPECT_TRUE(repl_ctx && repl_ctx->is_raft_leader());
-    EXPECT_TRUE(repl_ctx && repl_ctx->raft_leader_id() == to_string(app_1_->id_));
-    auto peer_info = repl_ctx->get_raft_status();
-    EXPECT_TRUE(peer_info.size() == 3);
+    ASSERT_TRUE(repl_ctx && repl_ctx->is_raft_leader());
+    EXPECT_EQ(repl_ctx->raft_leader_id(), to_string(app_1_->id_));
+    auto const peer_info = repl_ctx->get_raft_status();
+    ASSERT_EQ(peer_info.size(), 3u);
     for (auto const& peer : peer_info) {
         std::cout << "Peer ID: " << peer.id_ << " Last Log Idx: " << peer.last_log_idx_
                   << " Last Succ Resp Us: " << peer.last_succ_resp_us_ << " Priority: " << peer.priority_
@@ -200,16 +201,22 @@ TEST_F(DataServiceFixture, BasicTest2) {
         }
     }
 
-    auto repl_ctx_2 = app_2_->state_mgr_map_[group_id_]->get_repl_context();
-    EXPECT_TRUE(repl_ctx_2 && !repl_ctx_2->is_raft_leader());
-    EXPECT_TRUE(repl_ctx_2 && repl_ctx_2->raft_leader_id() == to_string(app_1_->id_));
+    auto const sm2 = app_2_->lookup_test_state_manager(group_id_);
+    ASSERT_TRUE(sm2);
+    auto* const repl_ctx_2 = sm2->get_repl_context();
+    ASSERT_TRUE(repl_ctx_2);
+    EXPECT_FALSE(repl_ctx_2->is_raft_leader());
+    EXPECT_EQ(repl_ctx_2->raft_leader_id(), to_string(app_1_->id_));
     // if it`s a follower, it should have only one peer info of itself
-    EXPECT_TRUE(repl_ctx && repl_ctx_2->get_raft_status().size() == 1);
+    EXPECT_EQ(repl_ctx_2->get_raft_status().size(), 1u);
 
-    auto repl_ctx_3 = app_3_->state_mgr_map_[group_id_]->get_repl_context();
-    EXPECT_TRUE(repl_ctx_3 && !repl_ctx_3->is_raft_leader());
-    EXPECT_TRUE(repl_ctx_3 && repl_ctx_3->raft_leader_id() == to_string(app_1_->id_));
-    EXPECT_TRUE(repl_ctx && repl_ctx_3->get_raft_status().size() == 1);
+    auto const sm3 = app_3_->lookup_test_state_manager(group_id_);
+    ASSERT_TRUE(sm3);
+    auto* const repl_ctx_3 = sm3->get_repl_context();
+    ASSERT_TRUE(repl_ctx_3);
+    EXPECT_FALSE(repl_ctx_3->is_raft_leader());
+    EXPECT_EQ(repl_ctx_3->raft_leader_id(), to_string(app_1_->id_));
+    EXPECT_EQ(repl_ctx_3->get_raft_status().size(), 1u);
 
     std::list< nuraft_mesg::replica_config > cluster_config;
     repl_ctx->get_cluster_config(cluster_config);

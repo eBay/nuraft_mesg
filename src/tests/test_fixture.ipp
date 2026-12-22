@@ -14,8 +14,12 @@
  *********************************************************************************/
 #pragma once
 
+#include <algorithm>
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include <boost/uuid/uuid_io.hpp>
 #include <boost/uuid/random_generator.hpp>
@@ -81,6 +85,10 @@ public:
     void map_peers(std::map< nuraft_mesg::peer_id_t, std::string > const& peers) {
         auto lg = std::scoped_lock(lookup_lock_);
         lookup_map_ = peers;
+    }
+
+    std::shared_ptr< test_state_mgr > lookup_test_state_manager(group_id_t const& group_id) const {
+        return std::static_pointer_cast< test_state_mgr >(instance_->lookup_state_manager(group_id));
     }
 
     void start(bool data_svc_enabled = false) {
@@ -203,13 +211,13 @@ protected:
 
         group_id_ = boost::uuids::random_generator()();
 
-        EXPECT_TRUE(app_1_->instance_->create_group(group_id_, "test_type").get());
+        ASSERT_TRUE(app_1_->instance_->create_group(group_id_, "test_type").get());
         std::this_thread::sleep_for(std::chrono::seconds(1));
 
-        // Use app1 to add Server 3
+        // Use app1 to add Server 2
         auto add2 = app_1_->instance_->add_member(group_id_, nuraft::srv_config(to_server_id(app_2_->id_), to_string(app_2_->id_)));
         std::this_thread::sleep_for(std::chrono::seconds(1));
-        EXPECT_TRUE(std::move(add2).get());
+        ASSERT_TRUE(std::move(add2).get());
 
         custom_factory_ = std::make_shared< custom_factory >(2, 2, group_id_);
         custom_factory_->map_peers(lookup_map);
@@ -217,8 +225,44 @@ protected:
         // Use custom factory to add Server 3
         auto factory = std::make_shared< mesg_factory >(custom_factory_, group_id_, "test_type");
         auto const dest_cfg = nuraft::srv_config(to_server_id(app_1_->id_),to_string(app_1_->id_));
-        EXPECT_TRUE(factory->add_server(to_server_id(app_3_->id_), app_3_->id_, dest_cfg).get());
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        ASSERT_TRUE(factory->add_server(to_server_id(app_3_->id_), app_3_->id_, dest_cfg).get());
+        ASSERT_TRUE(wait_for_initial_cluster(data_svc_enabled))
+            << "Timed out waiting for the three-node configuration to converge for group " << group_id_;
+    }
+
+private:
+    bool wait_for_initial_cluster(bool data_svc_enabled) const {
+        using namespace std::chrono_literals;
+        auto const members = {app_1_, app_2_, app_3_};
+        auto const leader_id = to_string(app_1_->id_);
+        auto const leader_mgr = data_svc_enabled ? app_1_->lookup_test_state_manager(group_id_) : nullptr;
+        auto* const leader_ctx = leader_mgr ? leader_mgr->get_repl_context() : nullptr;
+        if (data_svc_enabled && !leader_ctx) { return false; }
+
+        auto const deadline = std::chrono::steady_clock::now() + 10s;
+
+        // The add-server reply only acknowledges the request, not the membership change.
+        do {
+            bool const configured = std::all_of(members.begin(), members.end(), [&](auto const& app) {
+                std::vector< nuraft::ptr< nuraft::srv_config > > config;
+                app->instance_->get_srv_config_all(group_id_, config);
+                return config.size() == members.size();
+            });
+            if (configured) {
+                if (!leader_ctx) { return true; }
+
+                auto const status = leader_ctx->get_raft_status();
+                auto const leader = std::find_if(status.begin(), status.end(),
+                                                 [&](auto const& peer) { return peer.id_ == leader_id; });
+                if (status.size() == members.size() && leader != status.end() &&
+                    std::all_of(status.begin(), status.end(),
+                                [&](auto const& peer) { return peer.last_log_idx_ >= leader->last_log_idx_; })) {
+                    return true;
+                }
+            }
+            std::this_thread::sleep_for(20ms);
+        } while (std::chrono::steady_clock::now() < deadline);
+        return false;
     }
 };
 
