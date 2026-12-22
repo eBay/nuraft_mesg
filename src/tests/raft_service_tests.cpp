@@ -1,5 +1,10 @@
 #include "test_fixture.ipp"
 
+#include <chrono>
+#include <thread>
+#include <folly/ScopeGuard.h>
+#include <libnuraft/raft_server.hxx>
+
 static nuraft::ptr< nuraft::buffer > create_message(nlohmann::json const& j_obj) {
     auto v_msgpack = nlohmann::json::to_msgpack(j_obj);
     auto buf = nuraft::buffer::alloc(v_msgpack.size() + sizeof(int32_t));
@@ -35,6 +40,60 @@ protected:
         start(true);
     }
 };
+
+TEST_F(MessagingFixture, ReportsPeerApplyWithoutWaiting) {
+    using namespace std::chrono_literals;
+
+    auto* const leader_ctx = app_1_->state_mgr_map_.at(group_id_)->get_repl_context();
+    auto* const follower_ctx = app_3_->state_mgr_map_.at(group_id_)->get_repl_context();
+    ASSERT_TRUE(leader_ctx && leader_ctx->is_raft_leader());
+    ASSERT_TRUE(follower_ctx && !follower_ctx->is_raft_leader());
+    auto& leader = *leader_ctx->_server;
+    auto& follower = *follower_ctx->_server;
+
+    auto const follower_id = to_string(app_3_->id_);
+    auto const wait_for_follower = [&](auto const& predicate) {
+        auto const deadline = std::chrono::steady_clock::now() + 5s;
+        do {
+            for (auto const& peer : leader_ctx->get_raft_status()) {
+                if (peer.id_ == follower_id && predicate(peer)) { return true; }
+            }
+            std::this_thread::sleep_for(20ms);
+        } while (std::chrono::steady_clock::now() < deadline);
+        return false;
+    };
+    ASSERT_TRUE(wait_for_follower([](peer_info const& peer) {
+        return peer.last_log_idx_ > 0 && peer.last_sm_committed_idx_ == 0;
+    }));
+
+    auto params = leader.get_current_params();
+    params.report_peers_sm_commit_idx_ = true;
+    leader.update_params(params);
+
+    follower.pause_state_machine_execution(0);
+    auto resume_apply = folly::makeGuard([&] { follower.resume_state_machine_execution(); });
+    ASSERT_TRUE(follower.wait_for_state_machine_pause(1000));
+    auto const paused_idx = follower.get_committed_log_idx();
+    ASSERT_GT(paused_idx, 0u);
+
+    auto const appended_idx = leader.get_last_log_idx() + 1;
+    auto append = app_1_->instance_->append_entries(group_id_, {create_message({{"op_type", 2}})});
+    ASSERT_TRUE(std::move(append).get(5s)) << "Write completion must not wait for the paused follower";
+
+    ASSERT_TRUE(wait_for_follower([&](peer_info const& peer) {
+        return peer.last_log_idx_ >= appended_idx && peer.last_sm_committed_idx_ == paused_idx;
+    })) << "Leader should see the follower's applied index lag its appended index";
+
+    auto const local_status = follower_ctx->get_raft_status();
+    ASSERT_EQ(local_status.size(), 1u);
+    EXPECT_EQ(local_status.front().last_sm_committed_idx_, paused_idx);
+
+    follower.resume_state_machine_execution();
+    resume_apply.dismiss();
+    EXPECT_TRUE(wait_for_follower([&](peer_info const& peer) {
+        return peer.last_sm_committed_idx_ >= appended_idx;
+    })) << "A heartbeat should report catch-up without another write";
+}
 
 // Every MessagingFixture setups a whole new default RAFT group, we put all the tests here
 // that operate on this group so we don't have to restart it over and over.
