@@ -30,6 +30,17 @@ You must still provide the following:
 
 A simple echo server and client can be found in `test_package/example_{client,server}.cpp`
 
+### Peer apply reporting
+
+To monitor follower apply lag, set `report_peers_sm_commit_idx_ = true` on the `Manager::group_params` passed to
+`register_mgr_type` on each node that can become leader. Leave `track_peers_sm_commit_idx_` off to preserve write
+acknowledgement behavior. `get_raft_status()` always includes the local applied index for a member. On the leader,
+remote `last_sm_committed_idx_` values are the latest samples from successful AppendEntries replies, including
+heartbeats. Treat remote `0` as unknown, for example when reporting is disabled or a peer has not been upgraded.
+
+`peer_info` changes layout in 4.0.7. Rebuild consumers against the new headers and matching library; do not use
+4.0.7 as a drop-in shared-library replacement for consumers built against 4.0.6.
+
 # Conan builds
 
 ## Notes

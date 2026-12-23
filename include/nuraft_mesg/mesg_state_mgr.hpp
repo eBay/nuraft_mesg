@@ -43,6 +43,9 @@ struct peer_info {
     bool is_learner_;
     // The peer is new joiner or not
     bool is_new_joiner_;
+    // Last log index applied to the peer's state machine. For remote peers this is
+    // a best-effort sample from AppendEntries; 0 means no known applied index.
+    uint64_t last_sm_committed_idx_{0};
 };
 
 class repl_service_ctx {

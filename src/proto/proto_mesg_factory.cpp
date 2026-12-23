@@ -369,6 +369,7 @@ inline RCRequest* fromRCRequest(nuraft::req_msg& rcmsg) {
     req->set_last_log_term(rcmsg.get_last_log_term());
     req->set_last_log_index(rcmsg.get_last_log_idx());
     req->set_commit_index(rcmsg.get_commit_idx());
+    req->set_request_sm_commit_idx((rcmsg.get_extra_flags() & nuraft::req_msg::REQUEST_SM_COMMIT_IDX) != 0);
     for (auto& rc_entry : rcmsg.log_entries()) {
         auto entry = req->add_log_entries();
         fromLogEntry(*rc_entry, entry);
