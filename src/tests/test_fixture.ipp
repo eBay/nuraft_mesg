@@ -38,6 +38,30 @@ static auto sync_get(TaskT&& task) {
     return std::get< 0 >(stdexec::sync_wait(std::forward< TaskT >(task)).value());
 }
 
+// Group state settles at the pace of the host, so tests wait on the state they assert rather than for a fixed time.
+// The deadline bounds a real failure; the result names the condition that never held.
+template < typename Pred >
+static ::testing::AssertionResult eventually(std::string const& what, Pred&& cond,
+                                             std::chrono::milliseconds poll = std::chrono::milliseconds(10),
+                                             std::chrono::milliseconds timeout = std::chrono::seconds(30)) {
+    auto const deadline = std::chrono::steady_clock::now() + timeout;
+    while (!cond()) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            return ::testing::AssertionFailure() << "timed out after " << timeout.count() << "ms waiting for: " << what;
+        }
+        std::this_thread::sleep_for(poll);
+    }
+    return ::testing::AssertionSuccess();
+}
+
+// A leader rejects membership changes until its own configuration has committed, so retry the change until it is
+// accepted.
+template < typename MakeTask >
+static ::testing::AssertionResult eventually_ok(std::string const& what, MakeTask&& make_task) {
+    return eventually(
+        what, [&] { return static_cast< bool >(sync_get(make_task())); }, std::chrono::milliseconds(100));
+}
+
 #include "libnuraft/cluster_config.hxx"
 #include "libnuraft/state_machine.hxx"
 #include "nuraft_mesg/nuraft_mesg.hpp"
@@ -220,13 +244,13 @@ protected:
         group_id_ = boost::uuids::random_generator()();
 
         EXPECT_TRUE(sync_get(app_1_->instance_->create_group(group_id_, "test_type")));
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        ASSERT_TRUE(eventually("app_1 leads the new group", [this] { return is_leader(app_1_); }));
 
-        // Use app1 to add Server 3
-        auto add2 = app_1_->instance_->add_member(
-            group_id_, nuraft::srv_config(to_server_id(app_2_->id_), to_string(app_2_->id_)));
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-        EXPECT_TRUE(sync_get(std::move(add2)));
+        // Use app1 to add Server 2
+        ASSERT_TRUE(eventually_ok("app_1 adds app_2", [this] {
+            return app_1_->instance_->add_member(group_id_,
+                                                 nuraft::srv_config(to_server_id(app_2_->id_), to_string(app_2_->id_)));
+        }));
 
         custom_factory_ = std::make_shared< custom_factory >(2, 2, group_id_);
         custom_factory_->map_peers(lookup_map);
@@ -234,8 +258,22 @@ protected:
         // Use custom factory to add Server 3
         auto factory = std::make_shared< mesg_factory >(custom_factory_, group_id_, "test_type");
         auto const dest_cfg = nuraft::srv_config(to_server_id(app_1_->id_), to_string(app_1_->id_));
-        EXPECT_TRUE(sync_get(factory->add_server(to_server_id(app_3_->id_), app_3_->id_, dest_cfg)));
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        ASSERT_TRUE(eventually_ok(
+            "app_1 adds app_3", [&] { return factory->add_server(to_server_id(app_3_->id_), app_3_->id_, dest_cfg); }));
+        ASSERT_TRUE(eventually("app_1's config lists 3 members", [this] { return config_size(app_1_) == 3; }));
+    }
+
+    bool is_leader(std::shared_ptr< TestApplication > const& app) {
+        auto it = app->state_mgr_map_.find(group_id_);
+        if (it == app->state_mgr_map_.end()) return false;
+        auto ctx = it->second->get_repl_context();
+        return ctx && ctx->is_raft_leader();
+    }
+
+    size_t config_size(std::shared_ptr< TestApplication > const& app) {
+        std::vector< std::shared_ptr< nuraft::srv_config > > srv_list;
+        app->impl_inst_->get_srv_config_all(group_id_, srv_list);
+        return srv_list.size();
     }
 };
 

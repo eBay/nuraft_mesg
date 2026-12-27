@@ -52,14 +52,19 @@ TEST_F(MessagingFixture, BasicTests) {
     app_3_->start(true);
     auto sm3 = std::make_shared< test_state_mgr >(nuraft_mesg::to_server_id(our_id), our_id, group_id_);
     ASSERT_TRUE(app_3_->instance_->join_group(group_id_, "test_type", sm3));
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+    auto app_3_leads = [&sm3] {
+        auto ctx = sm3->get_repl_context();
+        return ctx && ctx->is_raft_leader();
+    };
+    auto app_3_follows_app_1 = [&] {
+        auto ctx = sm3->get_repl_context();
+        return ctx && ctx->raft_leader_id() == to_string(app_1_->id_);
+    };
+    ASSERT_TRUE(eventually("rejoined app_3 follows app_1", app_3_follows_app_1));
     EXPECT_FALSE(sync_get(app_3_->instance_->become_leader(bogus_uuid)));
     EXPECT_TRUE(sync_get(app_3_->instance_->become_leader(group_id_)));
     // now app_3 is the leader via explicity reqeust
-    {
-        auto repl_ctx3 = sm3->get_repl_context();
-        EXPECT_TRUE(repl_ctx3->is_raft_leader());
-    }
+    ASSERT_TRUE(eventually("app_3 leads after become_leader", app_3_leads));
     EXPECT_TRUE(sync_get(app_3_->impl_inst_->append_entries(group_id_, {buf})));
 
     // Test sending a message for a group the messaging service is not aware of.
@@ -67,10 +72,9 @@ TEST_F(MessagingFixture, BasicTests) {
 
     // Simulate app_3 crash again
     app_3_.reset();
-    std::this_thread::sleep_for(std::chrono::seconds(1));
 
     // now app_1 will be the leader as it has highest priority
-    EXPECT_TRUE(repl_ctx1->is_raft_leader());
+    ASSERT_TRUE(eventually("app_1 leads after app_3 crashes", [&] { return repl_ctx1->is_raft_leader(); }));
 
     // restart app_3
     app_3_ = std::make_shared< TestApplication >("sm3", ports[2]);
@@ -79,18 +83,14 @@ TEST_F(MessagingFixture, BasicTests) {
     app_3_->start(true);
     sm3 = std::make_shared< test_state_mgr >(nuraft_mesg::to_server_id(our_id), our_id, group_id_);
     ASSERT_TRUE(app_3_->instance_->join_group(group_id_, "test_type", sm3));
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+    ASSERT_TRUE(eventually("restarted app_3 follows app_1", app_3_follows_app_1));
 
     // leader shoud still on app_1
     EXPECT_TRUE(repl_ctx1->is_raft_leader());
     // app_3 take over leadership
     EXPECT_TRUE(sync_get(app_3_->instance_->become_leader(group_id_)));
-    std::this_thread::sleep_for(std::chrono::seconds(1));
     // now app_3 is the leader via explicity reqeust
-    {
-        auto repl_ctx3 = sm3->get_repl_context();
-        EXPECT_TRUE(repl_ctx3->is_raft_leader());
-    }
+    ASSERT_TRUE(eventually("app_3 leads after become_leader", app_3_leads));
 
     // Add a 4th Member to the Group
     std::vector< std::shared_ptr< nuraft::srv_config > > srv_list;
@@ -108,16 +108,15 @@ TEST_F(MessagingFixture, BasicTests) {
     app_4->start();
 
     // Add the member and wait
-    EXPECT_TRUE(sync_get(app_3_->instance_->add_member(group_id_, app_4->id_)));
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+    EXPECT_TRUE(
+        eventually_ok("app_3 adds app_4", [&] { return app_3_->instance_->add_member(group_id_, app_4->id_); }));
 
     // New member should appear in config now
-    srv_list.clear();
-    app_3_->impl_inst_->get_srv_config_all(group_id_, srv_list);
-    EXPECT_EQ(srv_list.size(), 4u);
+    EXPECT_TRUE(eventually("app_3's config lists 4 members", [&] { return config_size(app_3_) == 4; }));
 
     // Remove a member now
-    EXPECT_TRUE(sync_get(app_3_->instance_->rem_member(group_id_, app_1_->id_)));
+    EXPECT_TRUE(
+        eventually_ok("app_3 removes app_1", [&] { return app_3_->instance_->rem_member(group_id_, app_1_->id_); }));
 
     // Unknown Group Tests
     app_1_->instance_->leave_group(bogus_uuid);
