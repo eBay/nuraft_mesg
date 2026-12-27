@@ -11,7 +11,7 @@ required_conan_version = ">=1.66.0"
 
 class NuRaftMesgConan(ConanFile):
     name = "nuraft_mesg"
-    version = "5.0.6"
+    version = "5.0.7"
     homepage = "https://github.com/eBay/nuraft_mesg"
     description = "A gRPC service for NuRAFT"
     topics = ("ebay", "nublox", "raft")
@@ -66,7 +66,7 @@ class NuRaftMesgConan(ConanFile):
 
     def requirements(self):
         self.requires("sisl/[^14.9]@oss/dev", transitive_headers=True)
-        self.requires("nuraft/[^2.4]", transitive_headers=True)
+        self.requires("nuraft/2.4.11", transitive_headers=True)
 
     def layout(self):
         self.folders.source = "."
