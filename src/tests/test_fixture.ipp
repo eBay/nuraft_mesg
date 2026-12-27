@@ -58,8 +58,7 @@ static ::testing::AssertionResult eventually(std::string const& what, Pred&& con
 // accepted.
 template < typename MakeTask >
 static ::testing::AssertionResult eventually_ok(std::string const& what, MakeTask&& make_task) {
-    return eventually(
-        what, [&] { return static_cast< bool >(sync_get(make_task())); }, std::chrono::milliseconds(100));
+    return eventually(what, [&] { return static_cast< bool >(sync_get(make_task())); }, std::chrono::milliseconds(100));
 }
 
 #include "libnuraft/cluster_config.hxx"
