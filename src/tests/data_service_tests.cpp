@@ -162,9 +162,9 @@ TEST_F(DataServiceFixture, BasicTest2) {
     auto repl_ctx = sm1->get_repl_context();
     auto follows_app_1 = [this](std::shared_ptr< TestApplication > const& app) {
         auto ctx = app->state_mgr_map_[group_id_]->get_repl_context();
-        return ctx && ctx->raft_leader_id() == to_string(app_1_->id_);
+        return ctx && ctx->raft_leader_id() == to_string(app_1_->id_) && ctx->get_raft_status().size() == 1;
     };
-    ASSERT_TRUE(eventually("app_1 sees all 3 members at log 3 and app_2, app_3 follow it", [&] {
+    ASSERT_TRUE(eventually("app_1 sees all 3 members at log 3; app_2, app_3 follow it and list only themselves", [&] {
         if (!repl_ctx || !repl_ctx->is_raft_leader()) return false;
         auto const peers = repl_ctx->get_raft_status();
         return peers.size() == 3 &&
