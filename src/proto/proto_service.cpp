@@ -56,6 +56,9 @@ static std::shared_ptr< nuraft::req_msg > toRequest(RaftMessage const& raft_msg)
     auto message =
         std::make_shared< nuraft::req_msg >(base.term(), (nuraft::msg_type)base.type(), base.src(), base.dest(),
                                             req.last_log_term(), req.last_log_index(), req.commit_index());
+    if (req.request_sm_commit_idx()) {
+        message->set_extra_flags(message->get_extra_flags() | nuraft::req_msg::REQUEST_SM_COMMIT_IDX);
+    }
     auto& log_entries = message->log_entries();
     for (auto const& log : req.log_entries()) {
         auto log_buffer = nuraft::buffer::alloc(log.buffer().size());

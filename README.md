@@ -152,6 +152,21 @@ You also still provide the two nuRAFT pieces:
 
 A runnable echo server + client live in `test_package/example_{server,client}.cpp`.
 
+### Peer apply reporting
+
+To monitor follower apply lag, set `report_peers_sm_commit_idx_ = true` on the `manager::group_params` passed to
+`register_mgr_type` on each node that can become leader. Leave `track_peers_sm_commit_idx_` off to preserve write
+acknowledgement behavior. `repl_ctx()->get_raft_status()` always includes the local applied index for a member.
+On the leader, remote `last_sm_committed_idx_` values are the latest samples from successful AppendEntries replies,
+including heartbeats. Treat remote `0` as unknown, for example when reporting is disabled or a peer has not been
+upgraded.
+
+Nodes reading status through `repl_ctx()` must initialize messaging with `with_data_svc = true`;
+otherwise the replication context is not created.
+
+`peer_info` changes layout with this update. Rebuild consumers against the new headers and matching library;
+do not use it as a drop-in shared-library replacement for consumers built against the old layout.
+
 ## 🛠️ Development
 
 ### Code Style
