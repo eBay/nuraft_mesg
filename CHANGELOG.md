@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Follower apply reporting through gRPC: `peer_info::last_sm_committed_idx_` exposes the local applied index
+  and the leader's best-effort follower samples, enabled with `report_peers_sm_commit_idx_` without waiting
+  for follower apply. Remote `0` means unknown. The `peer_info` layout changes; rebuild consumers.
 - Coroutine control- and data-plane: `async_task<T>` / `null_async_task` (`sisl::async::task` over
   NVIDIA stdexec); `manager` control methods and `repl_service_ctx` data-service requests are awaitable.
 - `errors.hpp`: an `errc` domain (`not_leader`, `failed`) plus a `cmd_result_code` →

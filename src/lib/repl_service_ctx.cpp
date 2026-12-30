@@ -56,8 +56,10 @@ resolved_dest repl_service_ctx_grpc::resolve_dest(destination_t const& dest) con
 }
 
 null_async_task repl_service_ctx_grpc::data_service_request_unidirectional(destination_t dest, std::string request_name,
-                                                                        io_blob_list_t cli_buf) {
-    if (!m_mesg_factory) { co_return std::unexpected(to_condition(nuraft::cmd_result_code::SERVER_NOT_FOUND)); }
+                                                                           io_blob_list_t cli_buf) {
+    if (!m_mesg_factory) {
+        co_return std::unexpected(to_condition(nuraft::cmd_result_code::SERVER_NOT_FOUND));
+    }
     co_return co_await m_mesg_factory->data_service_request_unidirectional(resolve_dest(dest), std::move(request_name),
                                                                            std::move(cli_buf));
 }
@@ -65,7 +67,9 @@ null_async_task repl_service_ctx_grpc::data_service_request_unidirectional(desti
 async_task< sisl::GenericClientResponse >
 repl_service_ctx_grpc::data_service_request_bidirectional(destination_t dest, std::string request_name,
                                                           io_blob_list_t cli_buf) {
-    if (!m_mesg_factory) { co_return std::unexpected(to_condition(nuraft::cmd_result_code::SERVER_NOT_FOUND)); }
+    if (!m_mesg_factory) {
+        co_return std::unexpected(to_condition(nuraft::cmd_result_code::SERVER_NOT_FOUND));
+    }
     co_return co_await m_mesg_factory->data_service_request_bidirectional(resolve_dest(dest), std::move(request_name),
                                                                           std::move(cli_buf));
 }
@@ -108,6 +112,7 @@ std::vector< peer_info > repl_service_ctx::get_raft_status() const {
                 }
                 // default priority=1
                 peer.last_log_idx_ = pinfo.last_log_idx_;
+                peer.last_sm_committed_idx_ = pinfo.last_sm_committed_idx_;
                 peer.last_succ_resp_us_ = pinfo.last_succ_resp_us_;
                 peer.priority_ = srv_config->get_priority();
                 peer.is_learner_ = srv_config->is_learner();
@@ -129,7 +134,7 @@ std::vector< peer_info > repl_service_ctx::get_raft_status() const {
         // add the peer info of itself(leader or follower) , which is useful for upper layer
         // from the view of a node itself, last_succ_resp_us_ make no sense, so set it to 0
         peers.emplace_back(my_peer_id, _server->get_last_log_idx(), 0, my_config->get_priority(),
-                           my_config->is_learner(), my_config->is_new_joiner());
+                           my_config->is_learner(), my_config->is_new_joiner(), _server->get_committed_log_idx());
     }
 
     return peers;
